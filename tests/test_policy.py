@@ -4,14 +4,17 @@ from decimal import Decimal
 
 import pytest
 
+from rescue_agents.listings import Listing
 from rescue_agents.policy import (
     ALLOWED_TOOLS,
+    NEIGHBOURS,
+    UPLIFT_BUDGET,
     Agent,
-    Listing,
     SafetySign,
     TicketType,
     check_refund,
     choose_type,
+    closeness,
     failed_tests,
     host_cancelled_in_window,
     uplift,
@@ -29,13 +32,17 @@ def listing():
     """A home that only just passes every test for the ticket above."""
     return Listing(
         listing_id="LST-100001",
+        host_id="HOST-4163",
         neighborhood="Baixa",
         bedrooms=2,
         max_guests=4,
+        title="Bright 2BR flat in Baixa",
         nightly_price=Decimal("132.00"),
         available_from=date(2026, 11, 16),
         available_to=date(2026, 11, 21),
         status="available",
+        instant_book=True,
+        rating=None,
     )
 
 
@@ -57,7 +64,7 @@ def test_a_safe_guest_gets_a_refund_only_if_they_decline_rebooking():
 
 def test_each_agent_gets_only_its_own_tools():
     assert ALLOWED_TOOLS == {
-        Agent.SORTER: {"get_ticket", "handoff_to_support"},
+        Agent.SORTER: {"get_ticket"},
         Agent.SAFETY: {"handoff_to_safety_agent"},
         Agent.REFUND: {"issue_refund"},
         Agent.REBOOKING: {"search_open_listings", "hold_booking", "release_hold"},
@@ -88,9 +95,22 @@ def test_another_neighborhood_is_not_a_failure(listing, ticket):
     assert failed_tests(replace(listing, neighborhood="Belem"), ticket) == []
 
 
+def test_the_same_neighborhood_is_closest_then_its_neighbours(listing, ticket):
+    areas = ["Baixa", "Alfama", "Belem"]
+    assert [closeness(replace(listing, neighborhood=a), ticket) for a in areas] == [0, 1, 2]
+
+
+def test_neighbours_go_both_ways():
+    assert all(area in NEIGHBOURS[other] for area in NEIGHBOURS for other in NEIGHBOURS[area])
+
+
 def test_uplift_counts_every_night_and_is_never_negative(ticket):
     assert uplift(Decimal("132.00"), ticket) == Decimal("110.00")
     assert uplift(Decimal("90.00"), ticket) == 0
+
+
+def test_the_uplift_budget_is_the_policys():
+    assert UPLIFT_BUDGET == Decimal("9000")
 
 
 def test_a_refund_of_the_amount_paid_is_allowed(tickets):

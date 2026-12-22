@@ -1,6 +1,5 @@
 """Checks the table in ticket-sorting.md against the answer key."""
 
-import csv
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
@@ -28,12 +27,6 @@ def sorting() -> dict[str, dict[str, str]]:
             ticket_id, label, kind, signs, _why = [c.strip() for c in line.strip("|").split("|")]
             rows[ticket_id] = {"label": label, "type": kind, "signs": signs}
     return rows
-
-
-@pytest.fixture(scope="module")
-def answer_key() -> dict[str, str]:
-    with open(ROOT / "tests" / "data" / "answer_key.csv", newline="") as file:
-        return {row["ticket_id"]: row["expected_outcome"] for row in csv.DictReader(file)}
 
 
 def test_every_ticket_matches_the_answer_key(sorting, answer_key):

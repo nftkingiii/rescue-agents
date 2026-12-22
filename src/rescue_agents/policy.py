@@ -6,16 +6,30 @@ then pass what they found to these functions.
 """
 
 from collections.abc import Collection
-from dataclasses import dataclass
-from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
+from rescue_agents.listings import Listing
 from rescue_agents.tickets import Ticket
 
 PRICE_CEILING = Decimal("1.20")
 UPLIFT_BUDGET = Decimal("9000")
 CANCELLATION_WINDOW_DAYS = 30
+
+# FR-015: the policy prefers neighbouring areas but doesn't list them, so this map is ours.
+# Parque das Nacoes is across the city from the rest.
+NEIGHBOURS: dict[str, frozenset[str]] = {
+    "Alcantara": frozenset({"Belem", "Estrela"}),
+    "Alfama": frozenset({"Baixa", "Graca"}),
+    "Bairro Alto": frozenset({"Chiado", "Estrela", "Principe Real"}),
+    "Baixa": frozenset({"Alfama", "Chiado"}),
+    "Belem": frozenset({"Alcantara"}),
+    "Chiado": frozenset({"Bairro Alto", "Baixa"}),
+    "Estrela": frozenset({"Alcantara", "Bairro Alto", "Principe Real"}),
+    "Graca": frozenset({"Alfama"}),
+    "Parque das Nacoes": frozenset(),
+    "Principe Real": frozenset({"Bairro Alto", "Estrela"}),
+}
 
 
 class TicketType(StrEnum):
@@ -41,25 +55,11 @@ class Agent(StrEnum):
 
 # FR-022: an agent may only use the tools listed for it.
 ALLOWED_TOOLS: dict[Agent, frozenset[str]] = {
-    Agent.SORTER: frozenset({"get_ticket", "handoff_to_support"}),
+    Agent.SORTER: frozenset({"get_ticket"}),
     Agent.SAFETY: frozenset({"handoff_to_safety_agent"}),
     Agent.REFUND: frozenset({"issue_refund"}),
     Agent.REBOOKING: frozenset({"search_open_listings", "hold_booking", "release_hold"}),
 }
-
-
-@dataclass(frozen=True)
-class Listing:
-    """An open Lisbon listing, with the fields the policy tests."""
-
-    listing_id: str
-    neighborhood: str
-    bedrooms: int
-    max_guests: int
-    nightly_price: Decimal
-    available_from: date
-    available_to: date
-    status: str
 
 
 def choose_type(
@@ -99,6 +99,13 @@ def failed_tests(listing: Listing, ticket: Ticket) -> list[str]:
         "price": listing.nightly_price <= PRICE_CEILING * ticket.nightly_price,
     }
     return [name for name, passed in checks.items() if not passed]
+
+
+def closeness(listing: Listing, ticket: Ticket) -> int:
+    """0 for the same neighborhood, 1 for a neighbouring one, 2 for the rest (FR-015)."""
+    if listing.neighborhood == ticket.neighborhood:
+        return 0
+    return 1 if listing.neighborhood in NEIGHBOURS[ticket.neighborhood] else 2
 
 
 def uplift(new_nightly_price: Decimal, ticket: Ticket) -> Decimal:
