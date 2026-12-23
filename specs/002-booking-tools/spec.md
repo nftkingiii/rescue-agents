@@ -16,16 +16,20 @@ The FR numbers below point to the ticket handling rules.
 
 | Tool | Agent | What it does | It refuses |
 |---|---|---|---|
-| `get_ticket` | Sorter | Reads the message, the booking and what has been done so far | An unknown ticket |
+| `lookup_reservation` | Sorter | Reads the reservation, the guest's message and what has been done so far | An unknown ticket |
 | `search_open_listings` | Rebooking | Finds homes that pass all five tests, closest first, then cheapest (FR-013 to FR-015). Leaves out homes this guest turned down | A safety or refunded ticket |
-| `hold_booking` | Rebooking | Holds one home for the whole stay | A home that fails a test or isn't in the export (FR-013, FR-016), a second home, a refunded stay (FR-021), uplift over EUR 9,000 in total (FR-017), a safety ticket (FR-008) |
-| `release_hold` | Rebooking | Ends a hold the guest turned down, so the home is available again | A safety ticket, whose hold is left for the live agent (FR-009) |
-| `issue_refund` | Refund | Refunds exactly `total_paid` and closes the stay (FR-019, FR-020) | Any other amount, a second refund, a stay with a home on hold (FR-021), a safety ticket (FR-008) |
-| `handoff_to_safety_agent` | Safety | Passes the ticket to a live person with the signs, the guest's words and any hold or refund (FR-010) | Only an unknown ticket. It works at any point, even after a refund |
+| `hold_booking` | Rebooking | Holds one home for the whole stay, or swaps a home the guest turned down for another | A home that fails a test or isn't in the export (FR-013, FR-016), a second home unless the first is named as turned down, the home that was just turned down, a refunded stay (FR-021), uplift over EUR 9,000 in total (FR-017), a safety ticket (FR-008) |
+| `issue_refund` | Refund | Refunds exactly `total_paid` and closes the stay (FR-019, FR-020). Releases a home the guest turned down | Any other amount, a second refund, a stay with a home on hold unless it is named as turned down (FR-021), a safety ticket (FR-008) |
+| `message_host` | Sorter | Records a message to the host of the reservation the guest was locked out of (FR-028) | An empty message, a safety ticket (FR-008) |
+| `handoff_to_safety_agent` | Safety | Passes the ticket to a live person with the signs, the guest's words, and any hold, refund or message to the host (FR-010) | Only an unknown ticket. It works at any point, even after a refund |
 
 ## Choices that are ours
 
-- **The tools that change something ask for a safety check.** A tool can't read a message and judge danger. So `hold_booking`, `release_hold` and `issue_refund` need the list of safety signs the agent found, even if it is empty. One sign refuses the call and turns the ticket into a safety ticket, and trying again with an empty list doesn't undo that. A sign in the agent's own words, such as "bleeding", counts too.
+The course fixed the six names. What `message_host` does and how a home is turned down are ours, because neither the course nor the policy says.
+
+- **`message_host` tells the original host that their guest can't get in.** It fits the four guests with no host cancellation on their booking (0003, 0019, 0038 and 0051). Nobody waits for the answer, because those guests already qualify. The description forbids sharing anything about where the guest is. It is refused on a safety ticket, because the host may be the danger, as in 0046.
+- **There is no release tool, so turning a home down happens in the next step.** The guest keeps the hold while they choose. Then `hold_booking` swaps it for another home, or `issue_refund` gives it up. Both need the old home named in `turned_down_listing_id`, so the agent has to confirm which home the guest turned down. If the new hold or the refund is refused, the old home stays held.
+- **The tools that change something ask for a safety check.** A tool can't read a message and judge danger. So `hold_booking`, `issue_refund` and `message_host` need the list of safety signs the agent found, even if it is empty. One sign refuses the call and turns the ticket into a safety ticket, and trying again with an empty list doesn't undo that. A sign in the agent's own words, such as "bleeding", counts too.
 - **All agents share one set of records.** The server runs as one process over HTTP and takes one call at a time, so two agents can't hold the same home.
 - **Search shows five homes, the closest first.** The policy prefers neighbouring areas but doesn't list them, so the map in [policy.py](../../src/rescue_agents/policy.py) is ours.
 
@@ -33,8 +37,10 @@ The FR numbers below point to the ticket handling rules.
 
 - **They can't spot danger that an agent misses.** If an agent sends an empty list for a guest who is hurt, the refund goes through. Reading the message well is the job of the Stage 3 agents, and the six safety tickets test it.
 - **They don't check which agent is calling.** Stage 3 gives each agent only its tools from `ALLOWED_TOOLS`.
-- **They forget everything on a restart.** Holds, refunds and handoffs are kept in memory and the two CSV files never change. That is handy for repeating a run. A chat window on Vercel in Stage 4 needs a database or a server that stays up.
-- **They don't reach a real safety agent.** The handoff is recorded as waiting, because this project has no live team to accept it.
+- **They forget everything on a restart.** Holds, refunds, messages and handoffs are kept in memory and the two CSV files never change. That is handy for repeating a run. A chat window on Vercel in Stage 4 needs a database or a server that stays up.
+- **They don't reach real people.** Handoffs and messages to hosts are only recorded, because this project has no live team or hosts.
+- **They don't check what a message to a host says, or when it is sent.** Only the description tells the agent to leave out where the guest is, and to use the tool only when the booking shows no cancellation.
+- **They can't give up a home and leave the guest with nothing.** A guest who wants neither another home nor a refund goes to a support person, and the hold stays.
 
 ## Success criteria
 

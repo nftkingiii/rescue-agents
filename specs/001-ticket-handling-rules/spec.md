@@ -38,14 +38,14 @@ Every new message from the guest starts again at the top, so a guest who becomes
 
 | Ticket type | When | Agent | Tools it may use | Guest receives |
 |---|---|---|---|---|
-| (sorting) | Every new message | Sorter | `get_ticket` | Nothing yet |
+| (sorting) | Every new message | Sorter | `lookup_reservation`, `message_host` | Nothing yet |
 | Safety | Any safety sign, or unsure | Safety agent | `handoff_to_safety_agent` | A handoff to a live person |
 | Refund | Guest turns down rebooking or only wants their money back, or no home passes | Refund agent | `issue_refund` | A refund confirmation |
-| Rebooking | Everyone else | Rebooking agent | `search_open_listings`, `hold_booking`, `release_hold` | A rebooking card |
+| Rebooking | Everyone else | Rebooking agent | `search_open_listings`, `hold_booking` | A rebooking card |
 
-The sorter reads the booking with `get_ticket` and passes it on with the message, so the other agents don't look it up again. A specialist who gets stuck gives the ticket back to the sorter.
+The sorter reads the booking with `lookup_reservation` and passes it on with the message, so the other agents don't look it up again. A specialist who gets stuck gives the ticket back to the sorter.
 
-The policy names `handoff_to_safety_agent`, `issue_refund` and `hold_booking`. The other three tools are ours. All six are described in [the booking tools spec](../002-booking-tools/spec.md).
+The policy names `handoff_to_safety_agent`, `issue_refund` and `hold_booking`. The course fixed the names of all six. They are described in [the booking tools spec](../002-booking-tools/spec.md).
 
 Passing a ticket to a support person isn't a booking tool. It reads and changes no booking record, so the agent team does it by routing the ticket, in Stage 3.
 
@@ -137,7 +137,7 @@ A guest doesn't want another home from us. The refund agent returns everything t
 
 ### Edge Cases
 
-- **The guest turns down a held home.** Release it and leave it out of their next search, then offer another home that passes or a full refund. The right to either doesn't end after one offer.
+- **The guest turns down a held home.** Keep it on hold while they choose between another home that passes and a full refund, then release it in the same step that gives them the new one **(ours)**. It is left out of their later searches. The right to either doesn't end after one offer.
 - **The guest wants a refund and a home.** One remedy per stay. Ask which one, and keep the hold until they answer.
 - **The home is cheaper than the original.** The uplift is zero. The guest doesn't get the difference back, because a rebooked guest gets no refund for those nights.
 - **The guest would accept less than the policy requires.** 0043 would take a studio, but booked one bedroom. A studio fails the bedroom test, so it isn't offered.
@@ -159,13 +159,13 @@ Items marked **(ours)** are project choices where the policy is silent. Everythi
 - **FR-004** (ours): If the sorter can't tell whether a guest is safe, it MUST treat the ticket as safety.
 - **FR-005**: Each ticket MUST have exactly one type at a time: safety, refund or rebooking.
 - **FR-006**: The sorter MUST choose refund when the guest turns down rebooking. Asking only for their money back counts as turning it down **(ours)**, so the agent refunds without asking again.
-- **FR-007** (ours): If the guest is safe but what they want is unclear, the sorter MUST choose rebooking, because a hold can be released and a refund closes the stay.
+- **FR-007** (ours): If the guest is safe but what they want is unclear, the sorter MUST choose rebooking, because a hold can be swapped or given up and a refund closes the stay.
 
 **Safety**
 
-- **FR-008**: Once a ticket is known to be safety, the only booking tool call allowed MUST be `handoff_to_safety_agent`. `issue_refund` and `hold_booking` MUST be refused. Both, and `release_hold`, MUST ask the agent for the safety signs it found, and one reported sign MUST make the ticket safety for good **(ours)**.
+- **FR-008**: Once a ticket is known to be safety, the only booking tool call allowed MUST be `handoff_to_safety_agent`. `issue_refund` and `hold_booking` MUST be refused, and so MUST `search_open_listings` and `message_host`. Every tool that changes something MUST ask the agent for the safety signs it found, and one reported sign MUST make the ticket safety for good **(ours)**.
 - **FR-009**: After the handoff, the agents MUST NOT issue a refund or change a booking on that ticket.
-- **FR-010** (ours): The handoff MUST carry the ticket ID, the safety signs found, the guest's own words and any home already held.
+- **FR-010** (ours): The handoff MUST carry the ticket ID, the safety signs found, the guest's own words, any home already held and any message already sent to the host.
 - **FR-011** (ours): The guest MUST be told at once that a person is taking over, and to call 112 if anyone is in immediate danger. If the handoff fails or nobody accepts it, the ticket MUST stay open as safety, keep retrying and alert the team. It MUST NOT fall back to a refund, a rebooking or the support person.
 
 **Rebooking**
@@ -182,7 +182,7 @@ Items marked **(ours)** are project choices where the policy is silent. Everythi
 
 - **FR-019**: A refund MUST never exceed `total_paid`, including any goodwill amount.
 - **FR-020**: When the guest declines rebooking or no home passes, the refund MUST be the full `total_paid`. The policy allows smaller amounts, but no ticket type here calls for one.
-- **FR-021**: A stay MUST NOT get both a refund and a rebooking for the same nights. A held home MUST be released before a refund is issued **(ours)**.
+- **FR-021**: A stay MUST NOT get both a refund and a rebooking for the same nights. If a home is held, the refund MUST be refused unless the agent names it as turned down, and the refund then releases it **(ours)**.
 
 **All agents**
 
@@ -192,12 +192,13 @@ Items marked **(ours)** are project choices where the policy is silent. Everythi
 - **FR-025** (ours): Safety tickets MUST be handled first. The rest go in the order they were opened.
 - **FR-026** (ours): The agents SHOULD reply in the language the guest wrote in. `guest_language` is only a hint, since all 60 messages are in English.
 - **FR-027** (ours): The sorter MUST check that the stay qualifies, and MUST pass the ticket to the support person in the four support cases in "When a ticket is solved", saying what was tried. This is a route in the agent team, not a booking tool.
+- **FR-028** (ours): If the guest has no working access and the booking shows no host cancellation, the sorter SHOULD tell the host with `message_host`. Nobody waits for the answer, because the guest already qualifies (FR-012). The message MUST NOT quote the guest, or say where they are or are going or how to reach them.
 
 ### Key Entities
 
 - **Ticket**: One guest's request. Holds the message, the booking details, what was paid and when the host cancelled or last replied.
 - **Open listing**: A Lisbon home that might be held. Holds dates, size, price, neighborhood and status. There are 450 in [listings.csv](../../data/listings.csv).
-- **Hold**: One open listing reserved for one ticket. It can be released.
+- **Hold**: One open listing reserved for one ticket. It can be swapped for another home or given up for a refund.
 - **Refund**: Money returned on one ticket. It closes the stay.
 - **Handoff**: A safety ticket passed to a live safety agent, with the reason.
 

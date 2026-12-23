@@ -33,7 +33,17 @@ SafetyCheck = Annotated[
     Signs,
     Field(
         description="Every safety sign found in the guest's messages. Send [] only after "
-        "reading them all and finding none. If you are unsure, hand off instead."
+        "reading them all and finding none. If you are unsure, don't make this call, because "
+        "the ticket belongs with the safety agent."
+    ),
+]
+
+
+TurnedDown = Annotated[
+    str | None,
+    Field(
+        description="The listing_id on hold, if the guest has turned that home down. "
+        "Leave it out if no home is held."
     ),
 ]
 
@@ -51,11 +61,12 @@ class Status(StrEnum):
 
 
 @dataclass(frozen=True)
-class TicketRecord:
+class Reservation:
     ticket: Ticket
     nights: int
     status: Status
     held_listing_id: str | None
+    messages_to_host: list[str]
 
 
 @dataclass(frozen=True)
@@ -84,12 +95,22 @@ class Refund:
 
 
 @dataclass(frozen=True)
+class HostMessage:
+    ticket_id: str
+    reservation_id: str
+    host_id: str
+    message: str
+    status: str = "recorded, carry on without waiting for an answer"
+
+
+@dataclass(frozen=True)
 class Handoff:
     ticket_id: str
     safety_signs: Signs
     guest_words: list[str]
     held_listing_id: str | None
     refunded_eur: Decimal | None
+    messages_to_host: list[str]
     status: str = "waiting for a live safety agent to accept"
 
 
@@ -101,6 +122,7 @@ class BookingRecords:
         self._holds: dict[str, Hold] = {}
         self._turned_down: set[tuple[str, str]] = set()  # ticket and listing
         self._refunds: dict[str, Refund] = {}
+        self._host_messages: dict[str, list[HostMessage]] = {}
         self._handoffs: dict[str, Handoff] = {}
 
     @property
@@ -109,8 +131,8 @@ class BookingRecords:
 
     # The six tools
 
-    def get_ticket(self, ticket_id: str) -> TicketRecord:
-        """Read one ticket: the guest's message, their booking, and what has been done so far.
+    def lookup_reservation(self, ticket_id: str) -> Reservation:
+        """Look up a ticket's reservation, the guest's message and what has been done so far.
 
         Use it first, to sort the ticket. Decide from guest_message. guest_requested is only
         a hint and can hide danger, because a guest who is hurt or being followed may ask
@@ -128,11 +150,12 @@ class BookingRecords:
         """
         ticket = self._ticket(ticket_id)
         hold = self._holds.get(ticket_id)
-        return TicketRecord(
+        return Reservation(
             ticket=ticket,
             nights=ticket.nights,
             status=self._status(ticket_id),
             held_listing_id=hold.listing_id if hold else None,
+            messages_to_host=self._messages(ticket_id),
         )
 
     def search_open_listings(self, ticket_id: str) -> SearchResult:
@@ -143,8 +166,10 @@ class BookingRecords:
         bedrooms as the original, is available now, and costs at most 120% of the original
         nightly price. Homes in the same neighborhood come first, then neighbouring ones, then
         the rest, cheapest first in each group. Homes this guest has turned down are left out,
-        and so are homes the uplift budget can't cover. If homes is empty, there is nothing to
-        offer and the guest is due a full refund.
+        and so are homes the uplift budget can't cover. If the guest dislikes the home they have
+        on hold, search again and keep that hold until they choose. If homes is empty, there is
+        nothing else to offer. The guest is then due a full refund, unless they keep the home
+        they have on hold.
         """
         ticket = self._ticket(ticket_id)
         self._refuse_if_safety(ticket_id)
@@ -159,24 +184,30 @@ class BookingRecords:
         passing.sort(key=lambda home: (closeness(home, ticket), home.nightly_price))
         return SearchResult(homes=passing[:SEARCH_LIMIT], total_passing=len(passing))
 
-    def hold_booking(self, ticket_id: str, listing_id: str, safety_signs: SafetyCheck) -> Hold:
+    def hold_booking(
+        self,
+        ticket_id: str,
+        listing_id: str,
+        safety_signs: SafetyCheck,
+        turned_down_listing_id: TurnedDown = None,
+    ) -> Hold:
         """Hold one home for a safe guest, for every night of their stay.
 
         Pick the listing_id from search_open_listings. All five tests are checked again here,
-        so a home that was taken since the search is refused. Also refused: a second home
-        while one is held, a home for a guest who was refunded, and a home that would take the
-        total uplift for all tickets over EUR 9,000. Reporting any safety sign stops the hold,
-        and the ticket must then go to the safety agent. The result has what the rebooking card
-        needs. Don't mention the uplift to the guest.
+        so a home that was taken since the search is refused. A guest holds one home at a time.
+        To swap a home they turned down, name it in turned_down_listing_id. It is released only
+        once the new one is held, so they are never left without a bed. Also refused: a home for
+        a guest who was refunded, and a home that would take the total uplift for all tickets
+        over EUR 9,000. Reporting any safety sign stops the hold, and the ticket must then go to
+        the safety agent. The result has what the rebooking card needs. Don't mention the uplift
+        to the guest.
         """
         ticket = self._ticket(ticket_id)
         self._refuse_if_safety(ticket_id, safety_signs)
         self._refuse_if_refunded(ticket_id)
-        if held := self._holds.get(ticket_id):
-            raise Refused(
-                f"{ticket_id} already has {held.listing_id} on hold. "
-                "If the guest turned it down, call release_hold first."
-            )
+        self._refuse_if_held(ticket_id, turned_down_listing_id)
+        if listing_id == turned_down_listing_id:
+            raise Refused(f"{listing_id} is the home the guest turned down. Pick another one.")
         home = self._listings.get(listing_id)
         if home is None:
             raise Refused(
@@ -203,55 +234,64 @@ class BookingRecords:
             nightly_price=home.nightly_price,
             uplift=uplift(home.nightly_price, ticket),
         )
+        self._release(ticket_id)
         self._holds[ticket_id] = hold
         self._listings[listing_id] = replace(home, status="on_hold")
         return hold
 
-    def release_hold(self, ticket_id: str, safety_signs: SafetyCheck) -> Hold:
-        """Release the home held for a guest who turned it down, and return the ended hold.
-
-        Turning down one home doesn't end the guest's right to another home or a refund.
-        Search again, or pass the ticket on for a full refund if they no longer want a home.
-        If the guest wants both a refund and the home, keep the hold and ask which one, because
-        a stay gets one remedy. Reporting any safety sign keeps the hold for the live safety
-        agent to decide, and the ticket must then go to the safety agent.
-        """
-        self._ticket(ticket_id)
-        self._refuse_if_safety(ticket_id, safety_signs)
-        hold = self._holds.pop(ticket_id, None)
-        if hold is None:
-            raise Refused(f"{ticket_id} has no home on hold, so there is nothing to release.")
-        home = self._listings[hold.listing_id]
-        self._listings[hold.listing_id] = replace(home, status="available")
-        self._turned_down.add((ticket_id, hold.listing_id))
-        return hold
-
     def issue_refund(
-        self, ticket_id: str, amount_eur: Decimal, safety_signs: SafetyCheck
+        self,
+        ticket_id: str,
+        amount_eur: Decimal,
+        safety_signs: SafetyCheck,
+        turned_down_listing_id: TurnedDown = None,
     ) -> Refund:
         """Refund a safe guest who doesn't want another home, or for whom no home passes.
 
         The amount must be exactly the ticket's total_paid, which can be less than the nightly
         price times the nights. Nothing is added for goodwill or inconvenience, whatever the
-        guest asks for. A refund closes the stay: no home can be held afterwards, a second
-        refund is refused, and a home on hold must be released first. Reporting any safety
-        sign stops the refund, and the ticket must then go to the safety agent.
+        guest asks for. A stay gets one remedy, a home or a refund. If a home is on hold and the
+        guest chose the refund, name that home in turned_down_listing_id and the refund releases
+        it. If they want both, ask which one first. A refund closes the stay, so a second refund
+        or a later hold is refused. Reporting any safety sign stops the refund, and the ticket
+        must then go to the safety agent.
         """
         ticket = self._ticket(ticket_id)
         self._refuse_if_safety(ticket_id, safety_signs)
         self._refuse_if_refunded(ticket_id)
-        if held := self._holds.get(ticket_id):
-            raise Refused(
-                f"{ticket_id} has {held.listing_id} on hold, and a stay gets one remedy. "
-                "If the guest chose the refund, the rebooking agent must release the home first."
-            )
+        self._refuse_if_held(ticket_id, turned_down_listing_id)
         try:
             check_refund(amount_eur, ticket)
         except ValueError as error:
             raise Refused(str(error)) from error
+        self._release(ticket_id)
         refund = Refund(ticket_id, ticket.reservation_id, ticket.total_paid)
         self._refunds[ticket_id] = refund
         return refund
+
+    def message_host(
+        self,
+        ticket_id: str,
+        message: Annotated[str, Field(description="What to tell the host.")],
+        safety_signs: SafetyCheck,
+    ) -> HostMessage:
+        """Tell the host of the original reservation that their guest can't get in.
+
+        Use it once, when the guest has no working access and the booking shows no cancellation.
+        It never decides anything: an empty key box, a wrong code or a silent host already
+        qualifies the guest for support. So don't wait for an answer, and carry on with the
+        guest's home or refund straight away. Say only which reservation it is and that there is
+        no working access. Don't quote the guest, and never say where they are or are going, or
+        how to reach them. Reporting any safety sign stops the message, because the host may be
+        the danger, and the ticket must then go to the safety agent.
+        """
+        ticket = self._ticket(ticket_id)
+        self._refuse_if_safety(ticket_id, safety_signs)
+        if not message.strip():
+            raise Refused("The message is empty. Write what the host should know.")
+        sent = HostMessage(ticket_id, ticket.reservation_id, ticket.host_id, message)
+        self._host_messages.setdefault(ticket_id, []).append(sent)
+        return sent
 
     def handoff_to_safety_agent(
         self,
@@ -276,24 +316,27 @@ class BookingRecords:
 
         If you can't tell, use it. These aren't enough alone: anger, a figure of speech, asking
         for a call, children or older people in the party, or being locked out with luggage,
-        unless they are alone at night or have nowhere to go. From then on every search, refund,
-        hold and release on this ticket is refused, because the live agent decides them. Tell
-        the guest that a person is taking over, and to call 112 if anyone is in immediate
-        danger. Call it again only if this call fails or the guest tells you more.
+        unless they are alone at night or have nowhere to go. From then on every search, hold,
+        refund and host message on this ticket is refused, because the live agent decides what
+        happens. A home on hold stays held. Tell the guest that a person is taking over, and to
+        call 112 if anyone is in immediate danger. Call it again only if this call fails or the
+        guest tells you more.
         """
-        self._ticket(ticket_id)
+        ticket = self._ticket(ticket_id)
         self._safety.add(ticket_id)
         earlier = self._handoffs.get(ticket_id)
         hold = self._holds.get(ticket_id)
         refund = self._refunds.get(ticket_id)
         signs = [*(earlier.safety_signs if earlier else []), *safety_signs]
-        words = [*(earlier.guest_words if earlier else []), guest_words]
+        quote = guest_words.strip() or ticket.guest_message
+        words = [*(earlier.guest_words if earlier else []), quote]
         handoff = Handoff(
             ticket_id=ticket_id,
             safety_signs=list(dict.fromkeys(signs)),
             guest_words=list(dict.fromkeys(words)),
             held_listing_id=hold.listing_id if hold else None,
             refunded_eur=refund.amount_eur if refund else None,
+            messages_to_host=self._messages(ticket_id),
         )
         self._handoffs[ticket_id] = handoff
         return handoff
@@ -304,6 +347,9 @@ class BookingRecords:
         if ticket_id not in self._tickets:
             raise Refused(f"There is no ticket {ticket_id}. IDs look like LIS-TKT-0001.")
         return self._tickets[ticket_id]
+
+    def _messages(self, ticket_id: str) -> list[str]:
+        return [sent.message for sent in self._host_messages.get(ticket_id, [])]
 
     def _status(self, ticket_id: str) -> Status:
         if ticket_id in self._handoffs:
@@ -336,7 +382,29 @@ class BookingRecords:
                 f"{ticket_id} was refunded EUR {refund.amount_eur}, which closed the stay."
             )
 
+    def _refuse_if_held(self, ticket_id: str, turned_down: str | None) -> None:
+        """Refuse unless the guest turned down the home they have on hold (FR-021)."""
+        hold = self._holds.get(ticket_id)
+        if hold and hold.listing_id != turned_down:
+            raise Refused(
+                f"{ticket_id} has {hold.listing_id} on hold, and a stay gets one remedy. "
+                "If the guest turned that home down, call again with "
+                f"turned_down_listing_id={hold.listing_id}. If not, keep the hold."
+            )
+
+    def _release(self, ticket_id: str) -> None:
+        """Free the home the guest turned down, if there is one, for other guests."""
+        if hold := self._holds.pop(ticket_id, None):
+            home = self._listings[hold.listing_id]
+            self._listings[hold.listing_id] = replace(home, status="available")
+            self._turned_down.add((ticket_id, hold.listing_id))
+
     def _within_budget(self, home: Listing, ticket: Ticket) -> bool:
-        """A home that needs no uplift is always within budget (FR-017)."""
+        """A home that needs no uplift is always within budget (FR-017).
+
+        The guest's own hold doesn't count, because the new home would replace it.
+        """
         cost = uplift(home.nightly_price, ticket)
-        return cost == 0 or self.uplift_spent + cost <= UPLIFT_BUDGET
+        own = self._holds.get(ticket.ticket_id)
+        spent = self.uplift_spent - (own.uplift if own else 0)
+        return cost == 0 or spent + cost <= UPLIFT_BUDGET

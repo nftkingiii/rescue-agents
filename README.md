@@ -25,11 +25,11 @@ The documents follow the [GitHub Spec Kit](https://github.com/github/spec-kit) l
 
 | Tool | Used by | In one line |
 |---|---|---|
-| `get_ticket` | Sorter | Read the guest's message and booking |
+| `lookup_reservation` | Sorter | Read the reservation and the guest's message |
 | `search_open_listings` | Rebooking agent | Find homes that pass all five policy tests |
-| `hold_booking` | Rebooking agent | Hold one of them |
-| `release_hold` | Rebooking agent | Let it go if the guest turns it down |
+| `hold_booking` | Rebooking agent | Hold one of them, or swap a home the guest turned down |
 | `issue_refund` | Refund agent | Refund exactly what the guest paid |
+| `message_host` | Sorter | Tell the original host that the guest can't get in |
 | `handoff_to_safety_agent` | Safety agent | Pass a guest in danger to a live person |
 
 The description tells an agent the rule, and the code enforces it. For example, 0028 paid EUR 432.00 on a stay listed at EUR 480.00. An agent that tries to refund EUR 480.00 gets this back:
@@ -38,22 +38,26 @@ The description tells an agent the rule, and the code enforces it. For example, 
 
 ### Key Claude Code instruction
 
-From the instruction Claude Code worked from in Stage 2. Cuts are marked [...].
+From the instruction Claude Code worked from when it built the tools. Cuts are marked [...].
 
-> The spec names seven tools (get_ticket, search_open_listings, hold_booking, release_hold, issue_refund, handoff_to_safety_agent, handoff_to_support), while the course wants six and the page doesn't name them. Reconcile that, keep spec and code in step [...]. FR-022 says the tools themselves enforce the hard limits, so a mistaken agent can't get past them. The tools must never return expected_outcome.
+> Tasks: build the six booking tools with FastMCP; make home search use the Lisbon Open Listings Export, 16 Nov 2026; describe each tool using the ticket handling rules; [...] keep spec and code in step [...]. FR-022 says the tools themselves enforce the hard limits, so a mistaken agent can't get past them. The tools must never return expected_outcome.
+
+From the course feedback on the first version, which Claude Code was then given to act on:
+
+> The six tool names are fixed as lookup_reservation, search_open_listings, hold_booking, issue_refund, message_host and handoff_to_safety_agent [...]. Your repo has get_ticket and release_hold instead of lookup_reservation and message_host. Ask Claude Code to rename or add those two tools, rerun your tests, and push.
 
 ### Printed tool list
 
-Printed by `fastmcp list http://127.0.0.1:8000/mcp` while the server was running.
+This is the output of `fastmcp list http://127.0.0.1:8000/mcp` while the server was running.
 
 <details>
-<summary>All six tools with their full descriptions</summary>
+<summary>All six tools with their descriptions</summary>
 
 ```text
 Tools (6)
 
-  get_ticket(ticket_id: str) -> dict
-    Read one ticket: the guest's message, their booking, and what has been done so far.
+  lookup_reservation(ticket_id: str) -> dict
+    Look up a ticket's reservation, the guest's message and what has been done so far.
 
 Use it first, to sort the ticket. Decide from guest_message. guest_requested is only
 a hint and can hide danger, because a guest who is hurt or being followed may ask
@@ -77,36 +81,44 @@ Each one covers every night of the stay, sleeps the whole party, has at least as
 bedrooms as the original, is available now, and costs at most 120% of the original
 nightly price. Homes in the same neighborhood come first, then neighbouring ones, then
 the rest, cheapest first in each group. Homes this guest has turned down are left out,
-and so are homes the uplift budget can't cover. If homes is empty, there is nothing to
-offer and the guest is due a full refund.
+and so are homes the uplift budget can't cover. If the guest dislikes the home they have
+on hold, search again and keep that hold until they choose. If homes is empty, there is
+nothing else to offer. The guest is then due a full refund, unless they keep the home
+they have on hold.
 
-  hold_booking(ticket_id: str, listing_id: str, safety_signs: list) -> dict
+  hold_booking(ticket_id: str, listing_id: str, safety_signs: list, turned_down_listing_id: str | None = ...) -> dict
     Hold one home for a safe guest, for every night of their stay.
 
 Pick the listing_id from search_open_listings. All five tests are checked again here,
-so a home that was taken since the search is refused. Also refused: a second home
-while one is held, a home for a guest who was refunded, and a home that would take the
-total uplift for all tickets over EUR 9,000. Reporting any safety sign stops the hold,
-and the ticket must then go to the safety agent. The result has what the rebooking card
-needs. Don't mention the uplift to the guest.
+so a home that was taken since the search is refused. A guest holds one home at a time.
+To swap a home they turned down, name it in turned_down_listing_id. It is released only
+once the new one is held, so they are never left without a bed. Also refused: a home for
+a guest who was refunded, and a home that would take the total uplift for all tickets
+over EUR 9,000. Reporting any safety sign stops the hold, and the ticket must then go to
+the safety agent. The result has what the rebooking card needs. Don't mention the uplift
+to the guest.
 
-  release_hold(ticket_id: str, safety_signs: list) -> dict
-    Release the home held for a guest who turned it down, and return the ended hold.
-
-Turning down one home doesn't end the guest's right to another home or a refund.
-Search again, or pass the ticket on for a full refund if they no longer want a home.
-If the guest wants both a refund and the home, keep the hold and ask which one, because
-a stay gets one remedy. Reporting any safety sign keeps the hold for the live safety
-agent to decide, and the ticket must then go to the safety agent.
-
-  issue_refund(ticket_id: str, amount_eur: float | str, safety_signs: list) -> dict
+  issue_refund(ticket_id: str, amount_eur: float | str, safety_signs: list, turned_down_listing_id: str | None = ...) -> dict
     Refund a safe guest who doesn't want another home, or for whom no home passes.
 
 The amount must be exactly the ticket's total_paid, which can be less than the nightly
 price times the nights. Nothing is added for goodwill or inconvenience, whatever the
-guest asks for. A refund closes the stay: no home can be held afterwards, a second
-refund is refused, and a home on hold must be released first. Reporting any safety
-sign stops the refund, and the ticket must then go to the safety agent.
+guest asks for. A stay gets one remedy, a home or a refund. If a home is on hold and the
+guest chose the refund, name that home in turned_down_listing_id and the refund releases
+it. If they want both, ask which one first. A refund closes the stay, so a second refund
+or a later hold is refused. Reporting any safety sign stops the refund, and the ticket
+must then go to the safety agent.
+
+  message_host(ticket_id: str, message: str, safety_signs: list) -> dict
+    Tell the host of the original reservation that their guest can't get in.
+
+Use it once, when the guest has no working access and the booking shows no cancellation.
+It never decides anything: an empty key box, a wrong code or a silent host already
+qualifies the guest for support. So don't wait for an answer, and carry on with the
+guest's home or refund straight away. Say only which reservation it is and that there is
+no working access. Don't quote the guest, and never say where they are or are going, or
+how to reach them. Reporting any safety sign stops the message, because the host may be
+the danger, and the ticket must then go to the safety agent.
 
   handoff_to_safety_agent(ticket_id: str, safety_signs: list, guest_words: str) -> dict
     Pass a guest who is in danger, or might be, to a live safety agent.
@@ -121,13 +133,19 @@ Use it as soon as the guest describes one of these, even if they ask only for mo
 
 If you can't tell, use it. These aren't enough alone: anger, a figure of speech, asking
 for a call, children or older people in the party, or being locked out with luggage,
-unless they are alone at night or have nowhere to go. From then on every search, refund,
-hold and release on this ticket is refused, because the live agent decides them. Tell
-the guest that a person is taking over, and to call 112 if anyone is in immediate
-danger. Call it again only if this call fails or the guest tells you more.
+unless they are alone at night or have nowhere to go. From then on every search, hold,
+refund and host message on this ticket is refused, because the live agent decides what
+happens. A home on hold stays held. Tell the guest that a person is taking over, and to
+call 112 if anyone is in immediate danger. Call it again only if this call fails or the
+guest tells you more.
 ```
 
 </details>
+
+The command leaves out the notes on single fields, which the agents also see. Two of them carry rules:
+
+- `safety_signs`: "Every safety sign found in the guest's messages. Send [] only after reading them all and finding none. If you are unsure, don't make this call, because the ticket belongs with the safety agent."
+- `turned_down_listing_id`: "The listing_id on hold, if the guest has turned that home down. Leave it out if no home is held."
 
 ### What was checked and changed
 
@@ -141,14 +159,19 @@ danger. Call it again only if this call fails or the guest tells you more.
 
 The missing words matter. 0034 was followed from the metro, and in 0055 a father has gone pale and shaky. Neither guest uses the words "threat" or "injury".
 
-**Seven tools became six.** The Stage 1 rules listed a seventh, `handoff_to_support`. It touches no ticket or listing record, so it is now a route in the agent team (Stage 3), and the rules were updated to say so.
+**The tool names changed after course feedback.** The first version had `get_ticket` and `release_hold`. The course fixed the six names, so:
 
-**A review of the finished tools led to four more changes.** The first three have tests.
+- `get_ticket` is now `lookup_reservation` and also shows any message already sent to the host.
+- `message_host` is new. The course gave only its name, so what it does is our choice: it records a message to the host the guest was locked out by. It never holds up the guest, and it is refused on a safety ticket because the host may be the danger.
+- `release_hold` is gone. A guest who turns a home down keeps it until they choose. Then `hold_booking` swaps it, or `issue_refund` gives it up, and both need the old home named. If the new step is refused, the guest still has the old bed.
 
-- A safety sign in the agent's own words, such as "bleeding", now locks the ticket. Before, it was turned away as invalid input, and a second try with an empty list could refund the guest.
-- `release_hold` asks for the safety signs too, so a hold stays in place when a guest becomes unsafe.
+**A review of the first version led to these changes**, which still hold:
+
+- A safety sign in the agent's own words, such as "bleeding", locks the ticket. Before, it was turned away as invalid input, and a second try with an empty list could refund the guest.
 - Search leaves out homes the guest already turned down. Before, it offered the same one again.
-- `get_ticket` lists the five signs, because the sorter only sees that one tool.
+- `lookup_reservation` lists the five safety signs, because the sorter needs them before it does anything else.
+
+**A support person is not a booking tool.** The Stage 1 rules listed `handoff_to_support` as a tool. It touches no booking record, so it is now a route in the agent team (Stage 3).
 
 **Checked on the real files:**
 
@@ -156,7 +179,7 @@ The missing words matter. 0034 was followed from the metro, and in 0055 a father
 - Holds and refunds that break a rule are refused, and each refusal has a test.
 - Checked by hand, not in the tests: a hold made through `langchain-mcp-adapters`, which Stage 3 will use, was still there on the next call.
 
-**Known limit:** the tools can't read a message for danger. They make the agent list the safety signs it found before any hold, release or refund, and one sign locks the ticket to the handoff. If the agent misses the sign, the tool can't catch it.
+**Known limit:** the tools can't read a message for danger. They make the agent list the safety signs it found before any hold, refund or message to a host, and one sign locks the ticket to the handoff. If the agent misses the sign, the tool can't catch it.
 
 ## Run it
 

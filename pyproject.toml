@@ -1,6 +1,6 @@
 [project]
 name = "rescue-agents"
-version = "0.2.0"
+version = "0.3.0"
 description = "Agents that rebook, refund or hand off guests stranded in Lisbon"
 readme = "README.md"
 requires-python = ">=3.11"

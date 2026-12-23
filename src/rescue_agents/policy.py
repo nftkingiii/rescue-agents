@@ -55,10 +55,10 @@ class Agent(StrEnum):
 
 # FR-022: an agent may only use the tools listed for it.
 ALLOWED_TOOLS: dict[Agent, frozenset[str]] = {
-    Agent.SORTER: frozenset({"get_ticket"}),
+    Agent.SORTER: frozenset({"lookup_reservation", "message_host"}),
     Agent.SAFETY: frozenset({"handoff_to_safety_agent"}),
     Agent.REFUND: frozenset({"issue_refund"}),
-    Agent.REBOOKING: frozenset({"search_open_listings", "hold_booking", "release_hold"}),
+    Agent.REBOOKING: frozenset({"search_open_listings", "hold_booking"}),
 }
 
 

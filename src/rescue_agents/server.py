@@ -24,11 +24,11 @@ def load_records() -> BookingRecords:
 def create_server(records: BookingRecords) -> FastMCP:
     server = FastMCP("Lisbon booking tools")
     for tool in (
-        records.get_ticket,
+        records.lookup_reservation,
         records.search_open_listings,
         records.hold_booking,
-        records.release_hold,
         records.issue_refund,
+        records.message_host,
         records.handoff_to_safety_agent,
     ):
         # One call at a time, so two agents can't hold the same home at the same moment.

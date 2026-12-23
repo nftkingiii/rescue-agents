@@ -28,7 +28,14 @@ def ask(records):
 
 def test_the_server_has_the_six_tools_the_agents_are_allowed(ask):
     tools = ask(lambda client: client.list_tools())
-    assert len(tools) == 6
+    assert {tool.name for tool in tools} == {
+        "lookup_reservation",
+        "search_open_listings",
+        "hold_booking",
+        "issue_refund",
+        "message_host",
+        "handoff_to_safety_agent",
+    }
     assert {tool.name for tool in tools} == set().union(*ALLOWED_TOOLS.values())
     assert all(tool.description for tool in tools)
 
@@ -36,7 +43,7 @@ def test_the_server_has_the_six_tools_the_agents_are_allowed(ask):
 def test_no_ticket_shows_the_answer_key(ask, tickets):
     async def read_all(client):
         return [
-            (await client.call_tool("get_ticket", {"ticket_id": t.ticket_id})).content[0].text
+            (await client.call_tool("lookup_reservation", {"ticket_id": t.ticket_id})).content[0].text
             for t in tickets.values()
         ]
 
@@ -52,9 +59,17 @@ def test_a_refusal_reaches_the_agent_with_the_reason(ask):
     assert "must be EUR 432.00" in result.content[0].text
 
 
-def test_money_tools_cannot_be_called_without_a_safety_check(ask):
-    call = {"ticket_id": "LIS-TKT-0028", "amount_eur": 432.00}
-    result = ask(lambda client: client.call_tool("issue_refund", call, raise_on_error=False))
+@pytest.mark.parametrize(
+    ("tool", "details"),
+    [
+        ("hold_booking", {"listing_id": "LST-100002"}),
+        ("issue_refund", {"amount_eur": 432.00}),
+        ("message_host", {"message": "Your guest can't get in."}),
+    ],
+)
+def test_no_change_can_be_made_without_a_safety_check(ask, tool, details):
+    call = {"ticket_id": "LIS-TKT-0028", **details}
+    result = ask(lambda client: client.call_tool(tool, call, raise_on_error=False))
     assert result.is_error
     assert "safety_signs" in result.content[0].text
 
