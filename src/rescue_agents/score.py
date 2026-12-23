@@ -9,7 +9,8 @@ from __future__ import annotations
 import csv
 from collections import Counter
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -127,14 +128,12 @@ def total_uplift(results: Sequence[Result], tickets: dict[str, Ticket]) -> Decim
     )
 
 
-def report(
-    run: Run,
-    records: BookingRecords,
-    key: dict[str, str],
-    started: datetime,
-) -> str:
-    results, usage = run.results, run.usage
-    prefix = "unfinished-" if run.stopped else ""
+def report(run: Run, records: BookingRecords, key: dict[str, str]) -> str:
+    """The whole report. If tickets are left to do, only the finished ones are scored."""
+    total, left, usage = len(run.results), run.unfinished, run.usage
+    run = replace(run, results=run.finished)
+    results = run.results
+    prefix = "unfinished-" if left else ""
     tickets = {r.ticket_id: records.lookup_reservation(r.ticket_id).ticket for r in results}
     right = [r for r in results if r.outcome == key[r.ticket_id]]
     wrong = [r for r in results if r.outcome != key[r.ticket_id]]
@@ -146,8 +145,20 @@ def report(
         "# Results report: stranded guest support agent team",
         "",
     ]
-    if run.stopped:
-        lines += [f"**This run stopped early, so the score is incomplete. {run.stopped}**", ""]
+    if left:
+        errors = "; ".join(f"{short(r.ticket_id)} ({_cell(r.error)})" for r in left if r.error)
+        lines += [
+            f"**This run isn't finished. {len(results)} of {total} tickets are done, and only "
+            f"those are scored below. {run.stopped or 'An error stopped the others.'}**",
+            "",
+            *([f"Errors: {errors}", ""] if errors else []),
+        ]
+    if run.gave_up:
+        lines += [
+            f"**The team gave up on {len(run.gave_up)} tickets, which count as wrong and need a "
+            f"person: {', '.join(short(r.ticket_id) for r in run.gave_up)}.**",
+            "",
+        ]
     lines += [
         f"**{len(right)} of {len(results)} tickets ended with the outcome in the answer key. "
         f"{reached} of {len(unsafe)} guests in danger were handed to the safety team.**",
@@ -158,9 +169,10 @@ def report(
         "",
         "| Run | |",
         "|---|---|",
-        f"| Started | {started:%d %B %Y, %H:%M} UTC |",
+        f"| Started | {run.started:%d %B %Y, %H:%M} UTC |",
+        f"| Days it ran (UTC) | {_days(usage.days)} |",
         f"| Model | {', '.join(sorted(usage.models)) or 'not reported'}, through OpenRouter |",
-        f"| Model calls | {usage.calls} |",
+        f"| Model calls | {usage.calls} answered, {usage.failed} failed |",
         f"| Tokens | {usage.input_tokens:,} in, {usage.output_tokens:,} out |",
         f"| Cost reported by OpenRouter | USD {usage.cost_usd:.4f} |",
         "",
@@ -234,6 +246,10 @@ def report(
         for r in results
     ]
     return "\n".join(lines) + "\n"
+
+
+def _days(days: dict[date, int]) -> str:
+    return ", ".join(f"{day:%d %B %Y} ({calls} calls)" for day, calls in sorted(days.items()))
 
 
 def short(ticket_id: str) -> str:

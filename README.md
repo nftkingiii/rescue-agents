@@ -44,12 +44,13 @@ flowchart LR
 - **Safety tickets go first.** The team sorts every ticket before the first refund or booking starts, and hands off anyone in danger while it sorts.
 - **The code backs up the agents.** If triage reports a danger sign and still picks refund, the ticket goes to safety anyway.
 - **The records decide what counts as done.** An agent that says "refunded" without a refund gets the ticket back.
+- **The code does the steps that need no thinking.** It looks up the reservation, sends triage's note to the host and checks whether a ticket is done. That leaves 3 or 4 model calls per ticket.
 
 On 12 of the 60 tickets the label is not what the guest needs. 0007 asks only for a refund, and is bleeding on the steps.
 
 ### Run the team on Windows
 
-Needs [Python](https://www.python.org/downloads/) 3.11 or later, [Git](https://git-scm.com/downloads) and an [OpenRouter](https://openrouter.ai/) key with some credit. In PowerShell:
+Needs [Python](https://www.python.org/downloads/) 3.11 or later, [Git](https://git-scm.com/downloads) and an [OpenRouter](https://openrouter.ai/) key. A free model needs no credit. In PowerShell:
 
 ```powershell
 git clone https://github.com/nftkingiii/rescue-agents.git
@@ -60,16 +61,38 @@ copy .env.example .env
 notepad .env
 ```
 
-In Notepad, paste the key straight after `OPENROUTER_API_KEY=` with no spaces or quotes, then save. Git ignores `.env`, so the key stays on that computer.
+If you cloned it before, run `git pull` in the folder instead, then `notepad .env`.
+
+In Notepad, paste the key straight after `OPENROUTER_API_KEY=` with no spaces or quotes. Check the `OPENROUTER_MODEL` line against the table below, then save. Git ignores `.env`, so the key stays on that computer.
+
+| | Free | Paid |
+|---|---|---|
+| `OPENROUTER_MODEL=` | `z-ai/glm-5.3:free` | `anthropic/claude-haiku-5.5` |
+| Cost of a full run | Nothing | Under USD 0.25, an estimate |
+| Time | About 5 days, with one command a day | One go |
 
 ```powershell
-.venv\Scripts\python -m rescue_agents.run 0007 0028    # a trial on two tickets, saves nothing
+.venv\Scripts\python -m rescue_agents.run 0007 0028    # a trial on two tickets, saves no results
 .venv\Scripts\python -m rescue_agents.run              # all 60, saves the report
 ```
 
-The full run saves `results/report.md` and `results/transcripts.json`. Running it again replaces both. If it has to stop early, for example because the credit runs out, it saves what it has as `unfinished-report.md` instead.
+**A free run takes several days.** OpenRouter allows 50 free requests a day, and all 60 tickets need at least 214. At the limit the command stops, says how many tickets are done and says when to come back. The next run carries on from there: finished tickets aren't run again, and homes on hold stay on hold. The limit starts again at midnight UTC, which is 1 AM in Lagos. The two-ticket trial uses about 7 of the day's 50 requests.
 
-Then put the report on GitHub:
+The next day, open PowerShell, go back to the folder and carry on:
+
+```powershell
+cd rescue-agents
+.venv\Scripts\python -m rescue_agents.run
+```
+
+- Until the run is finished, the score so far is in `results/unfinished-report.md`. The finished run writes `results/report.md` and `results/transcripts.json`, and removes the unfinished ones.
+- Keep the same model until the end. The command refuses to mix two models in one score.
+- To throw away the progress and begin again, add `--start-over` to the command, once. Leave it out on the days after.
+- `z-ai/glm-5.3:free` was on OpenRouter's list of free models with tool support on 23 December 2026. Its page says the free version retires on **7 January 2027**. After that, pick another from [the list](https://openrouter.ai/models?supported_parameters=tools&max_price=0).
+- If OpenRouter says that no provider matches your data policy, the [privacy settings](https://openrouter.ai/settings/privacy) of the account don't allow free models that may train on what they are sent. The tickets here are fictional.
+- Buying 10 credits (USD 10) once raises the free limit to 1,000 requests a day, enough for a full run in one go.
+
+When `results/report.md` is there and complete, put it on GitHub:
 
 ```powershell
 git add results
@@ -77,7 +100,7 @@ git commit -m "Add the results report"
 git push
 ```
 
-The model is set by `OPENROUTER_MODEL` in `.env`. On 23 December 2026 a full run was estimated at under USD 0.50 with `anthropic/claude-haiku-5.5` and about USD 4 with `anthropic/claude-sonnet-5.5`. That assumes about 1 million tokens in and 170,000 out, counted from a run with the stand-in model plus a guess at how much the model thinks. The report shows what OpenRouter really charged.
+**The paid estimates**, made on 23 December 2026: under USD 0.25 with `anthropic/claude-haiku-5.5` and about USD 2.50 with `anthropic/claude-sonnet-5.5`. They assume about 500,000 tokens in and 130,000 out, counted from a run with the stand-in model plus a guess at how much the model thinks. The report shows what OpenRouter really charged.
 
 ## The booking tools
 
@@ -87,7 +110,7 @@ The model is set by `OPENROUTER_MODEL` in `.env`. On 23 December 2026 a full run
 | `search_open_listings` | Rebooking agent | Find homes that pass all five policy tests |
 | `hold_booking` | Rebooking agent | Hold one of them, or swap a home the guest turned down |
 | `issue_refund` | Refund agent | Refund exactly what the guest paid |
-| `message_host` | Triage agent | Tell the original host that the guest can't get in |
+| `message_host` | Triage agent, together with the transfer | Tell the original host that the guest can't get in |
 | `handoff_to_safety_agent` | Safety agent | Pass a guest in danger to a live person |
 
 The description tells an agent the rule, and the code enforces it. For example, 0028 paid EUR 432.00 on a stay listed at EUR 480.00. An agent that tries to refund EUR 480.00 gets this back:

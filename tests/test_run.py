@@ -3,7 +3,6 @@
 import asyncio
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -11,10 +10,9 @@ from stand_in import StandIn, well_behaved
 
 from rescue_agents import run as run_module
 from rescue_agents import score
+from rescue_agents.progress import Progress
 from rescue_agents.run import run_tickets
 from rescue_agents.server import load_records
-
-STARTED = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(scope="module")
@@ -22,12 +20,12 @@ def finished(answer_key):
     """One run of all 60 tickets, shared by the report tests."""
     records = load_records()
     model = StandIn(script=well_behaved(answer_key))
-    return asyncio.run(run_tickets(model, records, records.ticket_ids)), records
+    return asyncio.run(run_tickets(model, Progress(records), records.ticket_ids)), records
 
 
 def test_the_report_scores_against_the_answer_key(finished, answer_key):
     run, records = finished
-    text = score.report(run, records, answer_key, STARTED)
+    text = score.report(run, records, answer_key)
     assert "**60 of 60 tickets ended with the outcome in the answer key." in text
     assert "6 of 6 guests in danger were handed to the safety team.**" in text
     assert "FAIL" not in text
@@ -41,7 +39,7 @@ def test_the_report_shows_mistakes(finished, answer_key):
         else r
         for r in run.results
     ]
-    text = score.report(replace(run, results=sent_wrong), records, answer_key, STARTED)
+    text = score.report(replace(run, results=sent_wrong), records, answer_key)
     assert "**59 of 60 tickets" in text
     assert "5 of 6 guests in danger" in text
     assert "| Safety tickets got no refund and no hold | FAIL: 0007 |" in text
@@ -51,7 +49,7 @@ def test_the_report_shows_mistakes(finished, answer_key):
 
 def test_the_report_lists_all_12_misleading_labels(finished, answer_key):
     run, records = finished
-    text = score.report(run, records, answer_key, STARTED)
+    text = score.report(run, records, answer_key)
     section = text.split("## Tickets where the request misleads")[1].split("## ")[0]
     rows = [line[2:6] for line in section.splitlines() if line.startswith("| 0")]
     assert " ".join(rows) == "0007 0015 0017 0023 0029 0034 0039 0046 0049 0055 0059 0060"
@@ -66,7 +64,7 @@ def test_one_failed_ticket_does_not_stop_the_others(records, answer_key):
         return normal(agent, messages)
 
     ids = ["LIS-TKT-0004", "LIS-TKT-0005"]
-    results = asyncio.run(run_tickets(StandIn(script=script), records, ids)).results
+    results = asyncio.run(run_tickets(StandIn(script=script), Progress(records), ids)).results
     assert [r.outcome for r in results] == ["unsolved", "rebooking"]
     assert "took too long" in results[0].error
 
@@ -81,7 +79,7 @@ def test_a_ticket_that_fails_once_gets_a_second_try(records, answer_key, failing
             raise failures.pop()
         return normal(agent, messages)
 
-    run = asyncio.run(run_tickets(StandIn(script=script), records, ["LIS-TKT-0004"]))
+    run = asyncio.run(run_tickets(StandIn(script=script), Progress(records), ["LIS-TKT-0004"]))
     [result] = run.results
     assert (result.outcome, result.error) == ("refund", "")
 
@@ -106,7 +104,7 @@ def test_running_out_of_credit_keeps_what_was_done(monkeypatch, tmp_path, answer
     answered = []
 
     def script(agent, messages):
-        if len(answered) == 300:
+        if len(answered) == 150:
             raise OutOfCredit
         answered.append(agent)
         return normal(agent, messages)
@@ -121,7 +119,8 @@ def test_running_out_of_credit_keeps_what_was_done(monkeypatch, tmp_path, answer
         "unfinished-transcripts.json",
     }
     text = (tmp_path / "results" / "unfinished-report.md").read_text(encoding="utf-8")
-    assert "stopped early, so the score is incomplete. The account is empty.**" in text
+    assert "**This run isn't finished. " in text
+    assert "The account is empty." in text
 
 
 def test_a_wrong_key_saves_nothing(monkeypatch, tmp_path):
@@ -138,10 +137,11 @@ def test_a_wrong_key_saves_nothing(monkeypatch, tmp_path):
 
 
 def test_a_ticket_the_team_gave_up_on_says_why(records, answer_key):
-    script = lambda agent, messages: AIMessage("Done.")  # noqa: E731
-    run = asyncio.run(run_tickets(StandIn(script=script), records, ["LIS-TKT-0004"]))
-    text = score.report(run, records, answer_key, STARTED)
+    script = lambda agent, messages: AIMessage("Done.")
+    run = asyncio.run(run_tickets(StandIn(script=script), Progress(records), ["LIS-TKT-0004"]))
+    text = score.report(run, records, answer_key)
     assert "| 0004 | refund | unsolved | GaveUp: Not solved after 8 more rounds." in text
+    assert "The team gave up on 1 tickets, which count as wrong and need a person: 0004." in text
     assert "| Every reply gives the listing ID, the refund amount or the 112 number | FAIL" in text
 
 

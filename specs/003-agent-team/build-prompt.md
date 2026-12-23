@@ -14,7 +14,7 @@ Build the Stranded guest support agent team in this repo and make it run on all 
 
 **Build four agents** with LangGraph and langgraph-supervisor
 
-1. **Triage** reads each ticket with `lookup_reservation`. It checks for danger first, then works out what the guest needs, and transfers the ticket to one specialist.
+1. **Triage** gets each ticket with its reservation already looked up. It checks for danger first, then works out what the guest needs, and transfers the ticket to one specialist, with a note for the host if the guest can't get in.
 2. **Safety** calls `handoff_to_safety_agent` and tells the guest that a person is taking over.
 3. **Refund** calls `issue_refund` for exactly what the guest paid.
 4. **Rebooking** searches with `search_open_listings`, holds one home with `hold_booking` and sends the guest its details.
@@ -35,7 +35,16 @@ Connect them to the existing FastMCP server with langchain-mcp-adapters. Give ea
 - Every ticket is sorted, and anyone in danger handed off, before any refund or booking starts.
 - An agent can use its tools only on the ticket it is working on.
 - A ticket is finished only when the booking records show a home, a refund or a handoff, and the guest's newest message has an answer. The one exception is a safe guest passed to a support person.
+- The host is told only after the safety check, never on a safety ticket.
 - A run that stops early keeps what it has, marked as unfinished.
+
+**Make it work on a free model**
+
+- A free OpenRouter model allows 20 requests a minute and 50 a day, and failed requests count. Stay under the first and stop cleanly at the second, saying how many tickets are done and when to come back.
+- Save the booking records and the conversations together after every ticket. The same command carries on, never repeats a finished ticket and never gives a home out twice.
+- Do in code what needs no thinking: the first lookup, sending the host message, and checking whether a ticket is done.
+- Refuse to mix two models in one run. The report names the model, the days it ran and how many tickets are done.
+- A paid model works with the same command, without the waiting.
 
 **Keep the score honest**
 

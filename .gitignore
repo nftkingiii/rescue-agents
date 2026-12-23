@@ -6,3 +6,6 @@ dist/
 
 # API keys, from Stage 3
 .env
+
+# Where a run got to, so it can carry on the next day
+progress/

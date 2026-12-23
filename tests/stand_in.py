@@ -59,16 +59,15 @@ def latest(messages: Sequence[BaseMessage], tool: str) -> ToolMessage | None:
 
 
 def reservation(messages: Sequence[BaseMessage]) -> dict:
-    return json.loads(latest(messages, "lookup_reservation").text)
+    """The one in the message that opens the ticket."""
+    opening = next(m.text for m in messages if m.text.startswith("Ticket LIS-"))
+    return json.loads(opening.split("<reservation>")[1].split("</reservation>")[0])
 
 
 def well_behaved(sort_as: dict[str, str]) -> Callable[[str, Sequence[BaseMessage]], AIMessage]:
     """A script that sorts as told and then does each specialist's job properly."""
 
     def script(agent: str, messages: Sequence[BaseMessage]) -> AIMessage:
-        if agent == "triage" and latest(messages, "lookup_reservation") is None:
-            opening = next(m.text for m in messages if m.text.startswith("Ticket LIS-"))
-            return call("lookup_reservation", ticket_id=opening.split()[1])
         booking = reservation(messages)
         ticket = booking["ticket"]
         ticket_id = ticket["ticket_id"]
@@ -77,19 +76,13 @@ def well_behaved(sort_as: dict[str, str]) -> Callable[[str, Sequence[BaseMessage
             newest = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
             if latest(messages[newest:], "transfer_back_to_triage"):
                 return AIMessage("Done.")
-            if (
-                kind != "safety"
-                and ticket["host_cancelled_at"] is None
-                and latest(messages, "message_host") is None
-            ):
-                return call(
-                    "message_host",
-                    ticket_id=ticket_id,
-                    message="Your guest has no working access.",
-                    safety_signs=[],
-                )
             signs = ["injury_or_medical_need"] if kind == "safety" else []
-            return call(f"transfer_to_{kind}", safety_signs=signs, reason=f"Sorted as {kind}.")
+            note = {}
+            if kind != "safety" and ticket["host_cancelled_at"] is None:
+                note = {"message_to_host": "Your guest has no working access."}
+            return call(
+                f"transfer_to_{kind}", safety_signs=signs, reason=f"Sorted as {kind}.", **note
+            )
         if agent == "safety":
             if latest(messages, "handoff_to_safety_agent"):
                 return AIMessage("A person on the safety team is taking over. In danger, call 112.")
