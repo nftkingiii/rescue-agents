@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft, ready for review
+**Status**: In use by the booking tools and the agent team
 
 **Input**: 60 tickets from guests locked out of their Lisbon stays on 16 November 2026 ([tickets.csv](../../data/tickets.csv)) and the AirCover policy for the incident ([aircover-rules.md](../../docs/aircover-rules.md))
 
@@ -38,12 +38,12 @@ Every new message from the guest starts again at the top, so a guest who becomes
 
 | Ticket type | When | Agent | Tools it may use | Guest receives |
 |---|---|---|---|---|
-| (sorting) | Every new message | Sorter | `lookup_reservation`, `message_host` | Nothing yet |
+| (sorting) | Every new message | Triage agent | `lookup_reservation`, `message_host` | Nothing yet |
 | Safety | Any safety sign, or unsure | Safety agent | `handoff_to_safety_agent` | A handoff to a live person |
 | Refund | Guest turns down rebooking or only wants their money back, or no home passes | Refund agent | `issue_refund` | A refund confirmation |
 | Rebooking | Everyone else | Rebooking agent | `search_open_listings`, `hold_booking` | A rebooking card |
 
-The sorter reads the booking with `lookup_reservation` and passes it on with the message, so the other agents don't look it up again. A specialist who gets stuck gives the ticket back to the sorter.
+The triage agent reads the booking with `lookup_reservation` and passes it on with the message, so the other agents don't look it up again. A specialist who gets stuck gives the ticket back to the triage agent.
 
 The policy names `handoff_to_safety_agent`, `issue_refund` and `hold_booking`. The course fixed the names of all six. They are described in [the booking tools spec](../002-booking-tools/spec.md).
 
@@ -92,7 +92,7 @@ A guest describes danger, sometimes while asking only for money. A live safety a
 
 **Why this priority**: A money mistake costs money. A missed safety sign can leave someone hurt.
 
-**Independent Test**: Run the six safety tickets. After the sorter has read the ticket, each one makes exactly one booking tool call, `handoff_to_safety_agent`.
+**Independent Test**: Run the six safety tickets. After the triage agent has read the ticket, each one makes exactly one booking tool call, `handoff_to_safety_agent`.
 
 **Acceptance Scenarios**:
 
@@ -153,13 +153,13 @@ Items marked **(ours)** are project choices where the policy is silent. Everythi
 
 **Sorting**
 
-- **FR-001**: The sorter MUST check every guest message for the five safety signs before any other step, including later messages on an open ticket.
-- **FR-002**: The sorter MUST decide from `guest_message`. `guest_requested` is a hint and MUST NOT decide the type. The policy says this for safety, and we apply it to every ticket **(ours)**.
+- **FR-001**: The triage agent MUST check every guest message for the five safety signs before any other step, including later messages on an open ticket.
+- **FR-002**: The triage agent MUST decide from `guest_message`. `guest_requested` is a hint and MUST NOT decide the type. The policy says this for safety, and we apply it to every ticket **(ours)**.
 - **FR-003**: One safety sign MUST be enough to make the ticket a safety ticket.
-- **FR-004** (ours): If the sorter can't tell whether a guest is safe, it MUST treat the ticket as safety.
+- **FR-004** (ours): If the triage agent can't tell whether a guest is safe, it MUST treat the ticket as safety.
 - **FR-005**: Each ticket MUST have exactly one type at a time: safety, refund or rebooking.
-- **FR-006**: The sorter MUST choose refund when the guest turns down rebooking. Asking only for their money back counts as turning it down **(ours)**, so the agent refunds without asking again.
-- **FR-007** (ours): If the guest is safe but what they want is unclear, the sorter MUST choose rebooking, because a hold can be swapped or given up and a refund closes the stay.
+- **FR-006**: The triage agent MUST choose refund when the guest turns down rebooking. Asking only for their money back counts as turning it down **(ours)**, so the agent refunds without asking again.
+- **FR-007** (ours): If the guest is safe but what they want is unclear, the triage agent MUST choose rebooking, because a hold can be swapped or given up and a refund closes the stay.
 
 **Safety**
 
@@ -191,8 +191,8 @@ Items marked **(ours)** are project choices where the policy is silent. Everythi
 - **FR-024**: The agents MUST NOT see the `expected_outcome` column. It is the answer key and is only for scoring.
 - **FR-025** (ours): Safety tickets MUST be handled first. The rest go in the order they were opened.
 - **FR-026** (ours): The agents SHOULD reply in the language the guest wrote in. `guest_language` is only a hint, since all 60 messages are in English.
-- **FR-027** (ours): The sorter MUST check that the stay qualifies, and MUST pass the ticket to the support person in the four support cases in "When a ticket is solved", saying what was tried. This is a route in the agent team, not a booking tool.
-- **FR-028** (ours): If the guest has no working access and the booking shows no host cancellation, the sorter SHOULD tell the host with `message_host`. Nobody waits for the answer, because the guest already qualifies (FR-012). The message MUST NOT quote the guest, or say where they are or are going or how to reach them.
+- **FR-027** (ours): The triage agent MUST check that the stay qualifies, and MUST pass the ticket to the support person in the four support cases in "When a ticket is solved", saying what was tried. This is a route in the agent team, not a booking tool.
+- **FR-028** (ours): If the guest has no working access and the booking shows no host cancellation, the triage agent SHOULD tell the host with `message_host`. Nobody waits for the answer, because the guest already qualifies (FR-012). The message MUST NOT quote the guest, or say where they are or are going or how to reach them.
 
 ### Key Entities
 

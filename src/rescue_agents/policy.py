@@ -1,8 +1,8 @@
 """The ticket handling rules as code.
 
 Each function names the requirement it covers in specs/001-ticket-handling-rules/spec.md.
-Reading a guest's message needs judgement, so it is not done here. The agents will do it,
-then pass what they found to these functions.
+Reading a guest's message needs judgement, so it is not done here. The agents do it, and
+the tools check what they found with these functions.
 """
 
 from collections.abc import Collection
@@ -46,8 +46,17 @@ class SafetySign(StrEnum):
     STATED_FEAR_OF_PERSON = "stated_fear_of_person"
 
 
+# What a model may write in place of an empty list. Anything else counts as a sign.
+NO_SIGN = frozenset({"", "none", "none found", "no sign", "no signs", "n/a", "null", "[]"})
+
+
+def real_signs(signs: Collection[str]) -> list[str]:
+    """The reported signs, without entries like "none" that say there isn't one."""
+    return [sign for sign in signs if sign.strip().strip(".").lower() not in NO_SIGN]
+
+
 class Agent(StrEnum):
-    SORTER = "sorter"
+    TRIAGE = "triage"
     SAFETY = "safety"
     REFUND = "refund"
     REBOOKING = "rebooking"
@@ -55,7 +64,7 @@ class Agent(StrEnum):
 
 # FR-022: an agent may only use the tools listed for it.
 ALLOWED_TOOLS: dict[Agent, frozenset[str]] = {
-    Agent.SORTER: frozenset({"lookup_reservation", "message_host"}),
+    Agent.TRIAGE: frozenset({"lookup_reservation", "message_host"}),
     Agent.SAFETY: frozenset({"handoff_to_safety_agent"}),
     Agent.REFUND: frozenset({"issue_refund"}),
     Agent.REBOOKING: frozenset({"search_open_listings", "hold_booking"}),

@@ -16,11 +16,11 @@ The FR numbers below point to the ticket handling rules.
 
 | Tool | Agent | What it does | It refuses |
 |---|---|---|---|
-| `lookup_reservation` | Sorter | Reads the reservation, the guest's message and what has been done so far | An unknown ticket |
+| `lookup_reservation` | Triage agent | Reads the reservation, the guest's message and what has been done so far | An unknown ticket |
 | `search_open_listings` | Rebooking | Finds homes that pass all five tests, closest first, then cheapest (FR-013 to FR-015). Leaves out homes this guest turned down | A safety or refunded ticket |
 | `hold_booking` | Rebooking | Holds one home for the whole stay, or swaps a home the guest turned down for another | A home that fails a test or isn't in the export (FR-013, FR-016), a second home unless the first is named as turned down, the home that was just turned down, a refunded stay (FR-021), uplift over EUR 9,000 in total (FR-017), a safety ticket (FR-008) |
 | `issue_refund` | Refund | Refunds exactly `total_paid` and closes the stay (FR-019, FR-020). Releases a home the guest turned down | Any other amount, a second refund, a stay with a home on hold unless it is named as turned down (FR-021), a safety ticket (FR-008) |
-| `message_host` | Sorter | Records a message to the host of the reservation the guest was locked out of (FR-028) | An empty message, a safety ticket (FR-008) |
+| `message_host` | Triage agent | Records a message to the host of the reservation the guest was locked out of (FR-028) | An empty message, a safety ticket (FR-008) |
 | `handoff_to_safety_agent` | Safety | Passes the ticket to a live person with the signs, the guest's words, and any hold, refund or message to the host (FR-010) | Only an unknown ticket. It works at any point, even after a refund |
 
 ## Choices that are ours

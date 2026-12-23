@@ -57,7 +57,7 @@ tests/
 | Stage | Adds | Uses from here |
 |---|---|---|
 | 2. Booking records (done, see [002-booking-tools](../002-booking-tools/spec.md)) | FastMCP server with the six tools, a running uplift total, and a record of what is held or refunded | `failed_tests`, `check_refund`, `uplift` and `ALLOWED_TOOLS`, so the tools refuse a call that breaks a rule |
-| 3. Agent team | A sorter and three specialist agents, and the route to a support person | `choose_type` for the order of decisions, and the answer key for scoring |
+| 3. Agent team (built, see [003-agent-team](../003-agent-team/spec.md)) | A triage agent and three specialist agents, and the route to a support person | `ALLOWED_TOOLS`, the safety signs, and the answer key for scoring |
 | 4. Chat window | A web page on Vercel | The three outcomes: rebooking card, refund confirmation, handoff |
 
 **Keep the score honest in Stage 3:** the spec and `ticket-sorting.md` name real tickets and their answers. Write the agents' prompts from the rules, and don't paste either file into them.

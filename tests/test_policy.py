@@ -64,7 +64,7 @@ def test_a_safe_guest_gets_a_refund_only_if_they_decline_rebooking():
 
 def test_each_agent_gets_only_its_own_tools():
     assert ALLOWED_TOOLS == {
-        Agent.SORTER: {"lookup_reservation", "message_host"},
+        Agent.TRIAGE: {"lookup_reservation", "message_host"},
         Agent.SAFETY: {"handoff_to_safety_agent"},
         Agent.REFUND: {"issue_refund"},
         Agent.REBOOKING: {"search_open_listings", "hold_booking"},
